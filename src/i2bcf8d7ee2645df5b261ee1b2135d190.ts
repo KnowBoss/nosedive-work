@@ -6,6 +6,7 @@ import type { LocalStep, RemoteUpdate, Sha, Step } from "nosedive-core";
 import { i01a204ebdb4a799ba8119e92b0e93cc5 as refuseOwnScopes } from "./i01a204ebdb4a799ba8119e92b0e93cc5.ts";
 import { i01a15bb27be9786f91885a2f0a0fa08e as diveOnDeck, assertHeld, carry, diveRefs, heroRef, durableFeat, emailOf, featOf, fetchHome, heroDoc, homeUpdate, homeUpstream, keyOf, localDiveRefs, packIgnored, planHome, readOnlyRefusals, recordOn, replanning, scopesWith } from "./i01a15bb27be9786f91885a2f0a0fa08e.ts";
 import { i01a15bb27f1471549b097c2e37805132 as runGit } from "./i01a15bb27f1471549b097c2e37805132.ts";
+import { i01a23e5e94fc7ba1953e86213bc2a6a1 as landPullRequests, describe as describePullRequests } from "./i01a23e5e94fc7ba1953e86213bc2a6a1.ts";
 
 export async function i2bcf8d7ee2645df5b261ee1b2135d190(args: Args, ctx: Ctx): Promise<void> {
 	const hero = findBridge(ctx.cwd);
@@ -187,5 +188,7 @@ export async function i2bcf8d7ee2645df5b261ee1b2135d190(args: Args, ctx: Ctx): P
 
 	const featId = featOf(dive.doc);
 	for (const scope of dive.scopes.filter((each) => each.ours)) packIgnored(hero, featId, scope);
-	ctx.out(`landed ${String(dive.doc.fm.name)}${lines.length > 0 ? `\n${lines.join("\n")}` : ""}`);
+	// Each writable scope with work trunk lacks gets its pull request recorded, or guidance to open one (land-opens-prs); never a failure.
+	const prs = describePullRequests(landPullRequests(hero, durableFeat(hero, dive.doc, ctx.capes), writable, { dive: String(dive.doc.fm.name), diveId: id, home: dive.home, version }));
+	ctx.out(`landed ${String(dive.doc.fm.name)}${lines.length > 0 ? `\n${lines.join("\n")}` : ""}${prs.length > 0 ? `\n${prs.join("\n")}` : ""}`);
 }
