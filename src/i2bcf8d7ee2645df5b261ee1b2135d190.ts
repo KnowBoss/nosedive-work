@@ -1,13 +1,31 @@
 import { relative } from "node:path";
 import type { Args, Ctx } from "nosedive-core";
 import { i01a1335485c67c95b7efdf2f0e03cfd6 as findBridge } from "nosedive-core";
-import { coAuthor, fetchExact, replay, stampRange } from "nosedive-core";
+import { i01a14ab1d36771eea2bc6f13bdeb0526 as editKbDocs } from "nosedive-core";
+import { HookGateError, runHookGates } from "nosedive-core";
+import { coAuthor, commitOffside, docAt, fetchExact, replay, stampRange } from "nosedive-core";
 import type { LocalStep, RemoteUpdate, Sha, Step } from "nosedive-core";
 import { i01a204ebdb4a799ba8119e92b0e93cc5 as refuseOwnScopes } from "./i01a204ebdb4a799ba8119e92b0e93cc5.ts";
+import type { Hero } from "./i01a15bb27d7c72258e54d02070189892.ts";
 import { i01a15bb27be9786f91885a2f0a0fa08e as diveOnDeck, assertHeld, carry, diveRefs, heroRef, durableFeat, emailOf, featOf, fetchHome, heroDoc, homeUpdate, homeUpstream, keyOf, localDiveRefs, packIgnored, planHome, readOnlyRefusals, recordOn, replanning, scopesWith } from "./i01a15bb27be9786f91885a2f0a0fa08e.ts";
 import { i01a15bb27f1471549b097c2e37805132 as runGit } from "./i01a15bb27f1471549b097c2e37805132.ts";
 
-export async function i2bcf8d7ee2645df5b261ee1b2135d190(args: Args, ctx: Ctx): Promise<void> {
+/** One landed scope, as a land gate sees it: the repo's doc is the gate's own `doc`, matched by `repoId`. */
+export type LandScope = { repoId: string; name: string; dir: string; branch: string; trunk: string; origin: string };
+
+/**
+ * What land gives each hook gate of sect `land` as `ctx.extra` (land-hook-gates): the dive, its durable feat, each landed writable scope
+ * with its checkout and branches, and `record`, which a gate calls to have a pull request's URL appended, deduped, to the feat's scope
+ * `prs` once the gates are done (a gate edits no doc itself).
+ */
+export type LandExtra = {
+	dive: { id: string; name: string };
+	feat: { id: string; name: string; gist: string };
+	scopes: LandScope[];
+	record(repoId: string, url: string): void;
+};
+
+export async function i2bcf8d7ee2645df5b261ee1b2135d190(args: Args, ctx: Ctx, hooks: typeof runHookGates = runHookGates): Promise<void> {
 	const hero = findBridge(ctx.cwd);
 	if (!hero?.workspace) throw new Error("land works in a hero repo, and this is not one");
 	// The hero's tip before the dive is read: the doc, scopes and gates come from it, so the run must still be there when it plans.
@@ -42,6 +60,26 @@ export async function i2bcf8d7ee2645df5b261ee1b2135d190(args: Args, ctx: Ctx): P
 	};
 	// A commit between reading the dive and taking the tips is refused here, not published under the older read.
 	checkTips();
+
+	// The hook gates the scopes' repo docs link (land-hook-gates): the before ones now, a throw refusing the land with nothing pushed.
+	const featId = featOf(dive.doc);
+	const durable = durableFeat(hero, dive.doc, ctx.capes);
+	const durableDoc = heroDoc(hero, durable);
+	const recorded: { repoId: string; url: string }[] = [];
+	const extra: LandExtra = {
+		dive: { id, name: String(dive.doc.fm.name) },
+		feat: { id: durable, name: String(durableDoc?.fm.name ?? durable), gist: String(durableDoc?.fm.gist ?? "") },
+		scopes: writable.map((scope) => ({ repoId: scope.repoId, name: scope.name, dir: scope.dir, branch: scope.branch!, trunk: scope.trunk, origin: String(((scope.repo.fm.meta ?? {}) as { remotes?: { origin?: unknown } }).remotes?.origin ?? "") })),
+		record: (repoId, url) => void recorded.push({ repoId, url }),
+	};
+	const edit = editKbDocs(ctx.cwd, version, ctx.capes);
+	const gated = [...new Set(writable.map((scope) => scope.repoId))].map((repoId) => edit.doc(repoId));
+	try {
+		await hooks("land", "before", gated, ctx, extra, edit);
+	} catch (error) {
+		const reason = error instanceof HookGateError ? `${error.gate} refused it: ${error.reason}` : (error as Error).message;
+		throw new Error(`nothing was landed, and the dive stays on deck: ${reason}`);
+	}
 	const lines = await replanning(() => {
 		checkTips();
 		// Every refusal is found before anything is pushed, and so is every conflict.
@@ -185,7 +223,79 @@ export async function i2bcf8d7ee2645df5b261ee1b2135d190(args: Args, ctx: Ctx): P
 		return notes;
 	});
 
-	const featId = featOf(dive.doc);
 	for (const scope of dive.scopes.filter((each) => each.ours)) packIgnored(hero, featId, scope);
 	ctx.out(`landed ${String(dive.doc.fm.name)}${lines.length > 0 ? `\n${lines.join("\n")}` : ""}`);
+
+	// The after gates, the push done: a failure is reported, the land stands, and the command fails.
+	const failures: string[] = [];
+	try {
+		await hooks("land", "after", gated, ctx, extra, edit);
+	} catch (error) {
+		failures.push(error instanceof HookGateError ? `${error.gate} threw: ${error.reason}` : (error as Error).message);
+	}
+	try {
+		const lines = await recordPullRequests(hero, durable, extra, recorded, dive.home, version);
+		if (lines.length > 0) ctx.out(lines.join("\n"));
+	} catch (error) {
+		failures.push((error as Error).message);
+	}
+	if (failures.length > 0) {
+		ctx.err(`${String(dive.doc.fm.name)} is landed, and what was pushed stands, but a gate after the land failed:\n  ${failures.join("\n  ")}`);
+		throw new Error(`landed ${String(dive.doc.fm.name)}, but an after gate failed: see above`);
+	}
+}
+
+/**
+ * Appends each URL a gate recorded to its feat's scope entry's `prs`, unless it lists one that names the same pull request (scope-prs:
+ * append-only), and commits it as `land(<dive name>): pull requests recorded` on the home as the home's upstream now has it, pushed
+ * with core's primitive like the land record, planned again while the upstream moves. Returns what to tell.
+ */
+async function recordPullRequests(hero: Hero, featId: string, extra: LandExtra, recorded: { repoId: string; url: string }[], home: string, version: string): Promise<string[]> {
+	if (recorded.length === 0) return [];
+	const feat = heroDoc(hero, featId);
+	if (!feat) throw new Error(`pull requests ${recorded.map(({ url }) => url).join(", ")} were opened but not recorded: feat ${featId} is not a doc of this hero; record them in its scope's prs`);
+	const norm = (text: string) => text.replace(/#.*$/, "").replace(/\/+$/, "");
+	// Gates may hand back the same pull request twice; the first spelling stands.
+	const wanted = recorded.filter((each, at) => recorded.findIndex((other) => other.repoId === each.repoId && norm(other.url) === norm(each.url)) === at);
+	const rel = keyOf(hero, feat);
+	const up = homeUpstream(hero, home);
+	return replanning(() => {
+		const plan = planHome(hero, home, up, fetchHome(hero, up));
+		// The feat as the upstream holds it now, so another's change to it is kept.
+		const doc = docAt(hero.dir, plan.tip, rel);
+		if (!doc) throw new Error(`pull requests were opened but not recorded: ${rel} is not on ${up.remote}/${up.name}; record them in its scope's prs`);
+		const lines: string[] = [];
+		const scopes = doc.yaml.get("scopes") as { items: { get(key: string): { get(key: string): { items?: { value?: unknown }[]; add?(value: unknown): void } | undefined; set(key: string, value: unknown): void } | undefined }[] } | undefined;
+		let changed = false;
+		for (const { repoId, url } of wanted) {
+			const name = extra.scopes.find((scope) => scope.repoId === repoId)?.name ?? repoId;
+			const entry = (scopes?.items ?? []).map((item) => item.get?.(repoId)).find((each) => each !== undefined);
+			if (!entry) {
+				lines.push(`- ${name}: pull request ${url}, but feat ${extra.feat.name} has no scope entry for it to record it in`);
+				continue;
+			}
+			const prs = entry.get("prs");
+			if ((prs?.items ?? []).some((item) => norm(String(item.value ?? item)) === norm(url))) {
+				lines.push(`- ${name}: pull request ${url}`);
+				continue;
+			}
+			if (prs?.add) prs.add(url);
+			else entry.set("prs", [url]);
+			changed = true;
+			lines.push(`- ${name}: pull request ${url}, recorded in prs`);
+		}
+		if (!changed) return lines;
+		const text = `---
+${doc.yaml.toString({ lineWidth: 0 })}---
+${doc.body}`;
+		const made = commitOffside(hero.dir, plan.tip, { [rel]: text }, `land(${extra.dive.name}): pull requests recorded`, version);
+		const step: Step = {
+			repo: "hero",
+			dir: hero.dir,
+			remote: { name: up.remote, updates: [homeUpdate(plan, made.tip, [made.tip])] },
+			local: { moves: [{ ref: `refs/heads/${home}`, old: plan.old, new: made.tip }], files: { from: plan.old, to: made.tip } },
+		};
+		carry({ steps: [step], after: [] }, "land");
+		return lines;
+	});
 }
