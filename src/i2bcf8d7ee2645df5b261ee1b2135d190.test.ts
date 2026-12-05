@@ -4,6 +4,8 @@ import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { HookGateError } from "nosedive-core";
+import type { LandExtra } from "./i2bcf8d7ee2645df5b261ee1b2135d190.ts";
 import { if8cb5f3d6de95b8ea88d25f745af7b03 as jump } from "./if8cb5f3d6de95b8ea88d25f745af7b03.ts";
 import { i0735c57383365d4ca5395ea24f5b0649 as pack } from "./i0735c57383365d4ca5395ea24f5b0649.ts";
 import { i2bcf8d7ee2645df5b261ee1b2135d190 as land } from "./i2bcf8d7ee2645df5b261ee1b2135d190.ts";
@@ -73,4 +75,84 @@ test("refuses uncommitted changes, and a branch that moved past the work", async
 	git(other, "push", "-q", "origin", "HEAD:refs/heads/work/ideas");
 	await assert.rejects(land({}, f.ctx), new RegExp(`work/ideas in data has moved to \\w{7}, which this dive's work does not contain: pack, then jump ${f.onDeck()}`));
 	assert.equal(f.remoteRef("refs/heads/work/ideas"), git(other, "rev-parse", "HEAD"));
+});
+
+const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A stand-in for core's hook-gate runner: hands each call to `on`, which may throw as a gate does. */
+function hooks(on: (when: "before" | "after", extra: LandExtra) => void) {
+	const calls: { sect: string; when: string; docs: number; extra: LandExtra }[] = [];
+	const run = (async (sect: string, when: "before" | "after", docs: unknown[], _ctx: unknown, extra: unknown) => {
+		calls.push({ sect, when, docs: docs.length, extra: extra as LandExtra });
+		on(when, extra as LandExtra);
+	}) as never;
+	return { run, calls };
+}
+
+test("runs the land hook gates with the repo docs and extra before it pushes, and a gate's throw refuses the land with nothing pushed (land-hook-gates)", async () => {
+	const f = fixture("land-before-gate");
+	await jump({ ref: f.featId }, f.ctx);
+	const id = f.onDeck();
+	f.commit("idea.md", "an idea\n");
+	const tip = git(f.checkout, "rev-parse", "HEAD");
+	const gate = hooks((when) => {
+		if (when === "before") throw new HookGateError("land", "before", "pull-request", "no push access to acme/data");
+	});
+	const refs = () => git(f.remote, "for-each-ref", "refs/heads", "refs/nosedive");
+	const held = [refs(), git(f.heroRemote, "for-each-ref")];
+	await assert.rejects(land({}, f.ctx, gate.run), /^Error: nothing was landed, and the dive stays on deck: pull-request refused it: no push access to acme\/data$/);
+	assert.deepEqual(gate.calls.map(({ sect, when, docs }) => [sect, when, docs]), [["land", "before", 1]], "only the before gates ran");
+	const { extra } = gate.calls[0]!;
+	assert.deepEqual(extra.scopes, [{ repoId: f.repoId, name: "data", dir: f.checkout, branch: "work/ideas", trunk: "main", origin: f.remote }]);
+	assert.deepEqual(extra.feat, { id: f.featId, name: "ideas", gist: "Ideas" });
+	assert.equal(extra.dive.id, id);
+	assert.deepEqual([refs(), git(f.heroRemote, "for-each-ref")], held, "nothing was pushed");
+	assert.equal(git(f.checkout, "rev-parse", "HEAD"), tip);
+	assert.equal(f.onDeck(), id, "the dive stays on deck");
+	await land({}, f.ctx, hooks(() => {}).run);
+	assert.equal(f.remoteRef("refs/heads/work/ideas"), git(f.checkout, "rev-parse", "HEAD"), "once the gates pass, the land goes");
+});
+
+test("a gate after the push that throws is reported loudly and fails the command, the land standing (land-hook-gates)", async () => {
+	const f = fixture("land-after-gate");
+	await jump({ ref: f.featId }, f.ctx);
+	const id = f.onDeck();
+	f.commit("idea.md", "an idea\n");
+	const gate = hooks((when) => {
+		if (when === "after") throw new HookGateError("land", "after", "pull-request", "gh is not installed");
+	});
+	await assert.rejects(land({}, f.ctx, gate.run), /landed .*, but an after gate failed/);
+	assert.deepEqual(gate.calls.map(({ when }) => when), ["before", "after"]);
+	assert.match(f.err.join("\n"), /is landed, and what was pushed stands, but a gate after the land failed:\n {2}pull-request threw: gh is not installed/);
+	assert.match(f.out.join("\n"), /^landed /m);
+	assert.ok(f.remoteRef("refs/heads/work/ideas"), "the work is pushed");
+	assert.match(f.doc(id), /outcome: landed/);
+	assert.equal(git(f.hero, "symbolic-ref", "--short", "HEAD"), "main");
+});
+
+test("records each URL a gate hands to extra.record in the feat's scope prs, once, as one commit pushed with the hero (land-hook-gates, scope-prs)", async () => {
+	const f = fixture("land-record");
+	await jump({ ref: f.featId }, f.ctx);
+	f.commit("idea.md", "an idea\n");
+	const url = "https://github.com/acme/data/pull/7";
+	const gate = hooks((when, extra) => {
+		if (when !== "after") return;
+		extra.record(f.repoId, url);
+		extra.record(f.repoId, `${url}/`);
+	});
+	await land({}, f.ctx, gate.run);
+	assert.match(f.doc(f.featId), new RegExp(`work-branch: work/ideas\n {6}prs:\n {8}- ${esc(url)}\nlinks:`));
+	assert.equal(f.doc(f.featId).split(url).length, 2, "listed once");
+	assert.match(git(f.hero, "log", "-1", "--format=%s"), /^land\([0-9a-f]{6}\.ideas\): pull requests recorded$/);
+	assert.equal(git(f.heroRemote, "rev-parse", "main"), git(f.hero, "rev-parse", "HEAD"), "pushed with the hero's home");
+	assert.match(f.out.join("\n"), new RegExp(`- data: pull request ${esc(url)}, recorded in prs`));
+
+	// A land of a later dive that finds the same pull request records nothing new.
+	await jump({ ref: f.plan() }, f.ctx);
+	f.commit("more.md", "more\n");
+	const before = git(f.hero, "rev-parse", "HEAD");
+	await land({}, f.ctx, gate.run);
+	assert.equal(f.doc(f.featId).split(url).length, 2);
+	assert.doesNotMatch(git(f.hero, "log", "-1", "--format=%s"), /pull requests recorded/);
+	assert.notEqual(git(f.hero, "rev-parse", "HEAD"), before);
 });

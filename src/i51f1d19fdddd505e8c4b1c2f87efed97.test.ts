@@ -1,4 +1,4 @@
-// after crud dive
+// +after crud dive
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -8,7 +8,7 @@ import { i01a14ab1d36771eea2bc6f13bdeb0526 as editKbDocs } from "nosedive-core";
 import { i01a14b30ecc07ea18999d6255d636e39 as crudEdit } from "nosedive-core";
 import { fixture, git } from "../test/harness.ts";
 import { WORK_ID } from "./i01a15bb27be9786f91885a2f0a0fa08e.ts";
-import { i012ea2e903345c02b1cc8786221f93cd as after } from "./i012ea2e903345c02b1cc8786221f93cd.ts";
+import { i51f1d19fdddd505e8c4b1c2f87efed97 as after } from "./i51f1d19fdddd505e8c4b1c2f87efed97.ts";
 
 /** A hero with a second feat, read-only on data, and a dive on the first as crud mints one, committed. */
 function briefed(label: string, name = (_dive: string) => "ideas.briefed") {

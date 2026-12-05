@@ -6,7 +6,7 @@ import { isDive, keyOf, readScopes } from "./i01a15bb27be9786f91885a2f0a0fa08e.t
  * A dive crud makes, or makes a dive, gets its feat's scopes, is linked from its feat as `dives.feat`, and is named after it;
  * one whose feat crud changes, which the before gate allows only before it is jumped, moves to the new feat's scopes, link and name.
  */
-export async function i012ea2e903345c02b1cc8786221f93cd(ctx: GateCtx): Promise<void> {
+export async function i51f1d19fdddd505e8c4b1c2f87efed97(ctx: GateCtx): Promise<void> {
 	const { before, after, doc, bridge: hero } = ctx;
 	if (!after) return;
 	const became = !before || !isDive({ ...doc, fm: before.fm } as never);

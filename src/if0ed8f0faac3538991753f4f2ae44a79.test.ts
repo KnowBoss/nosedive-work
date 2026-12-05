@@ -1,7 +1,7 @@
-// before crud dive
+// +before crud dive
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { i16b8d55a332958f3b47989994ca5c52c as before } from "./i16b8d55a332958f3b47989994ca5c52c.ts";
+import { if0ed8f0faac3538991753f4f2ae44a79 as before } from "./if0ed8f0faac3538991753f4f2ae44a79.ts";
 
 const state = (meta: Record<string, unknown>) => ({ fm: { name: "ideas.briefed", meta }, body: "" });
 

@@ -141,3 +141,42 @@ export function fixture(label: string, options: { readOnly?: boolean; roots?: bo
 		},
 	};
 }
+
+/** A stand-in for gh that answers each call in turn and records it. */
+export function stubGh(...answers: { ok: boolean; text: string }[]) {
+	const calls: string[][] = [];
+	const run = ((args: string[]) => {
+		calls.push(args);
+		return answers.shift() ?? { ok: false, text: "unexpected call" };
+	}) as ((args: string[]) => { ok: boolean; text: string }) & { calls: string[][] };
+	run.calls = calls;
+	return run;
+}
+
+/**
+ * What land hands the pull-request gate for one scope, as `ctx` for a hook gate: the data checkout holds a commit trunk lacks, pushed to
+ * the work branch when `pushed` (the gate's after), else only local (its before), with `origin` and the repo doc's `meta` as given.
+ * `changes: false` leaves the checkout with nothing trunk lacks.
+ */
+export function landScope(label: string, options: { origin?: string; meta?: Record<string, unknown>; pushed?: boolean; changes?: boolean } = {}) {
+	const f = fixture(label);
+	const dir = join(tempDir(`${label}-checkout`), "data");
+	git(f.hero, "clone", "-q", f.remote, dir);
+	identify(dir);
+	if (options.changes !== false) {
+		writeFileSync(join(dir, "idea.md"), "an idea\n");
+		git(dir, "add", "-A");
+		git(dir, "commit", "-q", "-m", "an idea");
+		if (options.pushed) git(dir, "push", "-q", "origin", "HEAD:refs/heads/work/ideas");
+	} else if (options.pushed) git(dir, "push", "-q", "origin", "HEAD:refs/heads/work/ideas");
+	const recorded: { repoId: string; url: string }[] = [];
+	const scope = { repoId: f.repoId, name: "data", dir, branch: "work/ideas", trunk: "main", origin: options.origin ?? f.remote };
+	const extra = {
+		dive: { id: "01a245f0-0000-7000-8000-000000000000", name: "abc123.ideas" },
+		feat: { id: f.featId, name: "ideas", gist: "Ideas" },
+		scopes: [scope],
+		record: (repoId: string, url: string) => void recorded.push({ repoId, url }),
+	};
+	const gate = { doc: { fm: { id: f.repoId, name: "data", meta: { trunk: "main", ...options.meta } }, body: "" }, extra } as never;
+	return { f, dir, scope, extra, gate, recorded };
+}
