@@ -18,7 +18,7 @@ export type Outcome = { scope: string; url?: string; recorded?: boolean; guidanc
 /**
  * After land, each writable scope whose work branch holds changes its trunk lacks has an open pull request recorded in the feat's
  * scope entry's prs (scope-prs, land-opens-prs). On a GitHub origin with gh working, an open pull request from the work branch
- * is found, else opened, a draft unless the repo doc's meta.draft-prs is false, and its URL appended to prs, committed and pushed
+ * is found, else opened, ready unless the repo doc's meta.prs.draft is true (repo-prs-section), and its URL appended to prs, committed and pushed
  * with the hero's home. Anywhere else, or on any failure, it returns guidance: the branch and trunk to open one from and into, the
  * host's new-pull-request URL when it knows the host, and the crud input that appends its URL. It never throws for a pull request.
  *
@@ -36,9 +36,9 @@ export function i01a23e5e94fc7ba1953e86213bc2a6a1(hero: Hero, featId: string, sc
 	for (const scope of scopes) {
 		if (!scope.branch || !aheadOfTrunk(scope)) continue;
 		const prs = feat ? prsOf(feat.fm.scopes, scope.repoId) : [];
-		const meta = (scope.repo.fm.meta ?? {}) as { remotes?: { origin?: unknown }; "draft-prs"?: unknown };
+		const meta = (scope.repo.fm.meta ?? {}) as { remotes?: { origin?: unknown }; prs?: { draft?: unknown } };
 		const origin = String(meta.remotes?.origin ?? "");
-		const draft = meta["draft-prs"] !== false;
+		const draft = meta.prs?.draft === true;
 		const github = /github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(origin);
 		const automated = github ? openOrFind(run, github[1]!, github[2]!, scope, draft, feat?.fm, context) : undefined;
 		if (automated) {

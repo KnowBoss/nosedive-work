@@ -39,7 +39,7 @@ function stub(...answers: { ok: boolean; text: string }[]): Gh & { calls: string
 	return run;
 }
 
-test("off GitHub, guides opening a draft pull request and the crud input that records it, and records nothing (land-opens-prs)", () => {
+test("off GitHub, guides opening a ready pull request and the crud input that records it, and records nothing (land-opens-prs)", () => {
 	const { f, hero, scope, context } = landed("prs-guide", "git@gitlab.com:team/data.git");
 	const run = stub();
 	const outcomes = landPullRequests(hero, f.featId, [scope], context, run);
@@ -47,19 +47,19 @@ test("off GitHub, guides opening a draft pull request and the crud input that re
 	assert.equal(outcomes.length, 1);
 	const [outcome] = outcomes;
 	assert.equal(outcome!.url, undefined);
-	assert.match(outcome!.guidance![0]!, /^open a pull request from work\/ideas into main on git@gitlab\.com:team\/data\.git, as a draft: https:\/\/gitlab\.com\/team\/data\/-\/merge_requests\/new\?merge_request\[source_branch\]=work\/ideas&merge_request\[target_branch\]=main$/);
+	assert.match(outcome!.guidance![0]!, /^open a pull request from work\/ideas into main on git@gitlab\.com:team\/data\.git: https:\/\/gitlab\.com\/team\/data\/-\/merge_requests\/new\?merge_request\[source_branch\]=work\/ideas&merge_request\[target_branch\]=main$/);
 	assert.equal(outcome!.guidance![1], `then record it: echo '${JSON.stringify({ [f.repoId]: { prs: ["<pull request URL>"] } })}' | nosedive crud ${f.featId} --scopes -`);
 	assert.doesNotMatch(f.doc(f.featId), /prs:/);
 	assert.deepEqual(describe(outcomes).slice(0, 1), ["- data: no pull request was opened or recorded"]);
 });
 
-test("guides a ready pull request when the repo doc's draft-prs is false (repo-draft-prs)", () => {
-	const { f, hero, scope, context } = landed("prs-ready", "/srv/data.git", { "draft-prs": false });
+test("guides a draft pull request when the repo doc's prs.draft is true (repo-prs-section)", () => {
+	const { f, hero, scope, context } = landed("prs-draft", "/srv/data.git", { prs: { draft: true } });
 	const [outcome] = landPullRequests(hero, f.featId, [scope], context, stub());
-	assert.equal(outcome!.guidance![0], "open a pull request from work/ideas into main on /srv/data.git");
+	assert.equal(outcome!.guidance![0], "open a pull request from work/ideas into main on /srv/data.git, as a draft");
 });
 
-test("on GitHub, opens a draft pull request from the work branch into trunk, appends its URL to the scope's prs, commits and pushes the hero (land-opens-prs)", () => {
+test("on GitHub, opens a ready pull request from the work branch into trunk, appends its URL to the scope's prs, commits and pushes the hero (land-opens-prs)", () => {
 	const { f, hero, scope, context } = landed("prs-open", "https://github.com/acme/data.git");
 	const url = "https://github.com/acme/data/pull/7";
 	const run = stub({ ok: true, text: "" }, { ok: true, text: url });
@@ -68,7 +68,7 @@ test("on GitHub, opens a draft pull request from the work branch into trunk, app
 	assert.match(run.calls[0]!.join(" "), /^api repos\/acme\/data\/pulls\?state=open&head=acme:work\/ideas&base=main /);
 	const made = run.calls[1]!;
 	assert.deepEqual(made.slice(0, 4), ["api", "-X", "POST", "repos/acme/data/pulls"]);
-	for (const field of ["head=work/ideas", "base=main", "draft=true", "title=ideas: Ideas"]) assert.ok(made.includes(field), `${field} in ${made.join(" ")}`);
+	for (const field of ["head=work/ideas", "base=main", "draft=false", "title=ideas: Ideas"]) assert.ok(made.includes(field), `${field} in ${made.join(" ")}`);
 	assert.match(f.doc(f.featId), /prs:\n\s+- https:\/\/github\.com\/acme\/data\/pull\/7/);
 	assert.equal(git(f.hero, "log", "-1", "--format=%s"), "land(abc123.ideas): pull requests recorded");
 	assert.equal(git(f.heroRemote, "rev-parse", context.home), git(f.hero, "rev-parse", "HEAD"), "the record is pushed with the hero's home");
